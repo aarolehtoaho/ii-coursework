@@ -19,30 +19,34 @@ a functioning TCP part of the course work with little hassle.
  
 def send_and_receive_tcp(address, port, message):
     print("You gave arguments: {} {} {}".format(address, port, message))
-    # create TCP socket
-   
-    # connect socket to given address and port
+
+    TCP_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    TCP_socket.connect((address, port))
+
+    # Send the message as bytes
+    encoded_message = message.encode("utf-8")
+    TCP_socket.sendall(encoded_message)
+
+    # Receive data from socket
+    buffer_size = 1024
+    received_bytes = TCP_socket.recv(buffer_size)
+    received_message = received_bytes.decode("utf-8")
+
+    print(received_message)
+
+    TCP_socket.close()
     
-    # python3 sendall() requires bytes like object. encode the message with str.encode() command
+    # Parse CID and UDP port from the message
+    hello_cid_port = received_message.split()
+    cid = hello_cid_port[1]
+    UDP_port = int(hello_cid_port[2].rstrip())
     
-    # send given message to socket
-    
-    # receive data from socket
- 
-    # data you received is in bytes format. turn it to string with .decode() command
-    
-    # print received data
-    
-    # close the socket
-    
-    # Get your CID and UDP port from the message
-    
-    # Continue to UDP messaging. You might want to give the function some other parameters like the above mentioned cid and port.
-    send_and_receive_udp(address, port)
+    # Continue to UDP messaging.
+    send_and_receive_udp(address, UDP_port, cid)
     return
  
  
-def send_and_receive_udp(address, port):
+def send_and_receive_udp(address, port, cid):
     '''
     Implement UDP part here.
     '''
