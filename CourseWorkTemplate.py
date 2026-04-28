@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
  
 # The modules required
+import struct
 import sys
 import socket
 
@@ -16,25 +17,30 @@ If you implement what the comments ask for you should be able to create
 a functioning TCP part of the course work with little hassle.  
 
 ''' 
+
+UDP_DATA_FORMAT = '!8s??HH128s'
+UDP_BUFFER_SIZE = struct.calcsize(UDP_DATA_FORMAT)
  
 def send_and_receive_tcp(address, port, message):
     print("You gave arguments: {} {} {}".format(address, port, message))
 
-    TCP_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    TCP_socket.connect((address, port))
+    tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    tcp_socket.connect((address, port))
 
     # Send the message as bytes
-    encoded_message = message.encode("utf-8")
-    TCP_socket.sendall(encoded_message)
+    encoded_message = add_carriage_return(message).encode("utf-8")
+    tcp_socket.sendall(encoded_message)
+
+    print("Sent to " + address + ":" + str(port) + ": " + message)
 
     # Receive data from socket
     buffer_size = 1024
-    received_bytes = TCP_socket.recv(buffer_size)
+    received_bytes = tcp_socket.recv(buffer_size)
     received_message = received_bytes.decode("utf-8")
 
-    print(received_message)
+    print("Received: " + received_message)
 
-    TCP_socket.close()
+    tcp_socket.close()
     
     # Parse CID and UDP port from the message
     hello_cid_port = received_message.split()
@@ -47,12 +53,55 @@ def send_and_receive_tcp(address, port, message):
  
  
 def send_and_receive_udp(address, port, cid):
-    '''
-    Implement UDP part here.
-    '''
-    print("This is the UDP part. Implement it yourself.")
+    udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_socket.connect((address, port))
+
+    initial_message = add_carriage_return("Hello from " + cid)
+
+    # Send the message as bytes
+    ack = True
+    eom = False
+    data_remaining = 0
+    content_length = len(initial_message)
+    Data = struct.pack(UDP_DATA_FORMAT, cid.encode("utf-8"), ack, eom, data_remaining, content_length, initial_message.encode("utf-8"))
+    udp_socket.sendall(Data)
+
+    print("Sent to " + address + ":" + str(port) + ": " + initial_message)
+
+    while True:
+        # Receive data from socket
+        received_bytes = udp_socket.recv(UDP_BUFFER_SIZE)
+
+        cid, ack, eom, data_remaining, content_length, content = struct.unpack(UDP_DATA_FORMAT, received_bytes)
+        received_message = content.decode("utf-8").rstrip()
+
+        print("Received: " + received_message)
+
+        if eom:
+            break
+
+        # Reverse words of the message
+        word_list = received_message.split()
+        word_list.reverse()
+        reversed_message = add_carriage_return(' '.join(word_list))
+
+        # Send the reversed message
+        ack = True
+        eom = False
+        data_remaining = 0
+        content_length = len(reversed_message)
+        Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, reversed_message.encode("utf-8"))
+        udp_socket.sendall(Data)
+
+        print("Sent to " + address + ":" + str(port) + ": " + reversed_message)
+
+    udp_socket.close()
+
     return
- 
+
+def add_carriage_return(message):
+    message = message.rstrip()
+    return message + "\r\n"
  
 def main():
     USAGE = 'usage: %s <server address> <server port> <message>' % sys.argv[0]
