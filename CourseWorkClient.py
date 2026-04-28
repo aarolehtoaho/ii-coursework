@@ -7,15 +7,11 @@ import sys
 import socket
 
 '''
-This is a template that can be used in order to get started. 
-It takes 3 commandline arguments and calls function send_and_receive_tcp.
-in haapa7 you can execute this file with the command: 
+Execute the program with the command: 
 python3 CourseWorkTemplate.py <ip> <port> <message> 
 
-Functions send_and_receive_tcp contains some comments.
-If you implement what the comments ask for you should be able to create 
-a functioning TCP part of the course work with little hassle.  
-
+The program uses TCP to negotiate used features and receives an identity token and UDP port of the server.
+UDP messaging is initiated with "hello" message. Server sends messages with random words, and program replies the words in reverse order.
 ''' 
 
 UDP_DATA_FORMAT = '!8s??HH128s'
