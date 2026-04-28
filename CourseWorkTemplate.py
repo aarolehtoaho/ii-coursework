@@ -28,7 +28,7 @@ def send_and_receive_tcp(address, port, message):
     tcp_socket.connect((address, port))
 
     # Send the message as bytes
-    encoded_message = add_carriage_return(message).encode("utf-8")
+    encoded_message = (message + "\r\n").encode("utf-8")
     tcp_socket.sendall(encoded_message)
 
     print("Sent to " + address + ":" + str(port) + ": " + message)
@@ -43,9 +43,9 @@ def send_and_receive_tcp(address, port, message):
     tcp_socket.close()
     
     # Parse CID and UDP port from the message
-    hello_cid_port = received_message.split()
+    hello_cid_port = received_message.rstrip().split()
     cid = hello_cid_port[1]
-    UDP_port = int(hello_cid_port[2].rstrip())
+    UDP_port = int(hello_cid_port[2])
     
     # Continue to UDP messaging.
     send_and_receive_udp(address, UDP_port, cid)
@@ -56,14 +56,16 @@ def send_and_receive_udp(address, port, cid):
     udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_socket.connect((address, port))
 
-    initial_message = add_carriage_return("Hello from " + cid)
+    initial_message = "Hello from " + cid + "\n"
 
     # Send the message as bytes
     ack = True
     eom = False
     data_remaining = 0
     content_length = len(initial_message)
-    Data = struct.pack(UDP_DATA_FORMAT, cid.encode("utf-8"), ack, eom, data_remaining, content_length, initial_message.encode("utf-8"))
+    null_bytes_needed = 128 - len(initial_message)
+    padded_message = initial_message.encode("utf-8") + null_bytes_needed * b'\x00'
+    Data = struct.pack(UDP_DATA_FORMAT, cid.encode("utf-8"), ack, eom, data_remaining, content_length, padded_message)
     udp_socket.sendall(Data)
 
     print("Sent to " + address + ":" + str(port) + ": " + initial_message)
@@ -73,7 +75,7 @@ def send_and_receive_udp(address, port, cid):
         received_bytes = udp_socket.recv(UDP_BUFFER_SIZE)
 
         cid, ack, eom, data_remaining, content_length, content = struct.unpack(UDP_DATA_FORMAT, received_bytes)
-        received_message = content.decode("utf-8").rstrip()
+        received_message = content[:content_length].decode("utf-8").rstrip()
 
         print("Received: " + received_message)
 
@@ -83,25 +85,23 @@ def send_and_receive_udp(address, port, cid):
         # Reverse words of the message
         word_list = received_message.split()
         word_list.reverse()
-        reversed_message = add_carriage_return(' '.join(word_list))
+        reversed_message = ' '.join(word_list)
 
         # Send the reversed message
         ack = True
         eom = False
         data_remaining = 0
         content_length = len(reversed_message)
-        Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, reversed_message.encode("utf-8"))
+        null_bytes_needed = 128 - len(reversed_message)
+        padded_message = reversed_message.encode("utf-8") + null_bytes_needed * b'\x00'
+        Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, padded_message)
         udp_socket.sendall(Data)
 
-        print("Sent to " + address + ":" + str(port) + ": " + reversed_message)
+        print("Sent to " + address + ":" + str(port) + ": " + reversed_message + "\n")
 
     udp_socket.close()
 
     return
-
-def add_carriage_return(message):
-    message = message.rstrip()
-    return message + "\r\n"
  
 def main():
     USAGE = 'usage: %s <server address> <server port> <message>' % sys.argv[0]
