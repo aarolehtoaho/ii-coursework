@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
  
 # The modules required
+import secrets
 import struct
 import sys
 import socket
@@ -19,6 +20,9 @@ Used extra features:
 
 UDP_DATA_FORMAT = '!8s??HH128s'
 UDP_BUFFER_SIZE = struct.calcsize(UDP_DATA_FORMAT)
+
+KEY_AMOUNT = 20
+KEY_SIZE = 64
  
 def send_and_receive_tcp(address, port, message):
     print("You gave arguments: {} {} {}".format(address, port, message))
@@ -27,39 +31,54 @@ def send_and_receive_tcp(address, port, message):
     tcp_socket.connect((address, port))
 
     # Send the message as bytes
-    extra_features = " PAR"
-    message += extra_features
-    encoded_message = (message + "\r\n").encode("utf-8")
+    extra_features = " ENC PAR"
+    message += extra_features + "\r\n"
+
+    encryption_keys = generate_encryption_keys()
+    for key in encryption_keys:
+        message += key + "\r\n"
+    message += ".\r\n"
+
+    encoded_message = message.encode("utf-8")
     tcp_socket.sendall(encoded_message)
 
     print("Sent to " + address + ":" + str(port) + ": " + message)
 
     # Receive data from socket
-    buffer_size = 1024
+    buffer_size = 2048
     received_bytes = tcp_socket.recv(buffer_size)
     received_message = received_bytes.decode("utf-8")
 
     print("Received: " + received_message)
 
     tcp_socket.close()
+
+    message_lines = received_message.split("\r\n")
+    hello_cid_port = message_lines[0].rstrip().split()
+    decryption_keys = message_lines[1:KEY_AMOUNT+1]
     
     # Parse CID and UDP port from the message
-    hello_cid_port = received_message.rstrip().split()
     cid = hello_cid_port[1]
     UDP_port = int(hello_cid_port[2])
     
     # Continue to UDP messaging.
-    send_and_receive_udp(address, UDP_port, cid)
+    send_and_receive_udp(address, UDP_port, cid, encryption_keys, decryption_keys)
     return
  
  
-def send_and_receive_udp(address, port, cid):
+def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
+    encryption_key = encryption_keys[0]
+    decryption_key = decryption_keys[0]
+    next_encryption_key = 1
+    next_decryption_key = 1
+
     udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_socket.connect((address, port))
 
     initial_message = "Hello from " + cid + "\n"
 
-    message = add_parity_bits(initial_message)
+    message = encrypt_message(initial_message, encryption_key)
+    message = add_parity_bits(message)
 
     # Send the message as bytes
     ack = True
@@ -77,14 +96,19 @@ def send_and_receive_udp(address, port, cid):
         # Receive data from socket
         received_bytes = udp_socket.recv(UDP_BUFFER_SIZE)
 
-        # Unpack the message and check parity bits
         cid, ack, eom, data_remaining, content_length, content = struct.unpack(UDP_DATA_FORMAT, received_bytes)
         received_raw = content.decode("utf-8").rstrip()
-        received_message = check_parity_bits(received_raw)
 
         if eom:
             print("Received: " + received_raw)
             break
+
+        received_encrypted = check_parity_bits(received_raw)
+
+        if (decryption_key != None and received_encrypted != "INVALID PARITY"):
+            received_message = decrypt_message(received_encrypted, decryption_key)
+            decryption_key = None if next_decryption_key >= len(decryption_keys) else decryption_keys[next_decryption_key]
+            next_decryption_key += 1
 
         print("Received: " + received_message)
 
@@ -99,11 +123,17 @@ def send_and_receive_udp(address, port, cid):
             ack = False
         content_length = len(message)
 
-        message_without_parity = message
-        if message != "Send again":
+        plain_message = message
+
+        if (encryption_key != None):
+            message = encrypt_message(message, encryption_key)
+            encryption_key = None if next_encryption_key >= len(encryption_keys) else encryption_keys[next_encryption_key]
+            next_encryption_key += 1
+
+        if ack:
             message = add_parity_bits(message)
 
-        # Send the reversed message
+        # Send the message
         eom = False
         data_remaining = 0
         null_bytes_needed = 128 - len(message)
@@ -111,7 +141,7 @@ def send_and_receive_udp(address, port, cid):
         Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, padded_message)
         udp_socket.sendall(Data)
 
-        print("Sent to " + address + ":" + str(port) + ": " + message_without_parity + "\n")
+        print("Sent to " + address + ":" + str(port) + ": " + plain_message + "\n")
 
     udp_socket.close()
 
@@ -150,6 +180,35 @@ def check_parity_bits(message):
         result += chr(character_value)
 
     return result
+
+def generate_encryption_keys():
+    # Generates 20 keys, which are 64 byte strings of hexadecimal characters.
+    keys = []
+
+    hexadecimals = "0123456789abcdef"
+
+    for i in range(KEY_AMOUNT):
+        key = ""
+        for j in range(KEY_SIZE):
+            key += secrets.choice(hexadecimals)
+        keys.append(key)
+
+    return keys
+
+def decrypt_message(message, decryption_key):
+    decrypted_message = ""
+
+    length = min(len(message), len(decryption_key))
+    for i in range(length):
+        message_char_value = ord(message[i])
+        key_char_value = ord(decryption_key[i])
+        decrypted_message += chr(message_char_value ^ key_char_value)
+
+    return decrypted_message
+
+def encrypt_message(message, encryption_key):
+    # Encryption and decryption are the same
+    return decrypt_message(message, encryption_key)
 
 def main():
     USAGE = 'usage: %s <server address> <server port> <message>' % sys.argv[0]
