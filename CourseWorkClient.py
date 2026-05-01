@@ -15,7 +15,8 @@ The program uses TCP to negotiate used features and receives an identity token a
 UDP messaging is initiated with "hello" message. Server sends messages with random words, and program replies the words in reverse order.
 
 Used extra features:
- - Parity checking 
+ - Encryption
+ - Parity checking
 ''' 
 
 UDP_DATA_FORMAT = '!8s??HH128s'
@@ -67,27 +68,32 @@ def send_and_receive_tcp(address, port, message):
  
  
 def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
-    encryption_key = encryption_keys[0]
-    decryption_key = decryption_keys[0]
-    next_encryption_key = 1
-    next_decryption_key = 1
-
     udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_socket.connect((address, port))
 
     initial_message = "Hello from " + cid + "\n"
+    content_length = len(initial_message)
 
+    # Encrypt the first message using the first encryption key
+    encryption_key = encryption_keys[0]
+    decryption_key = decryption_keys[0]
+    next_encryption_key = 1
+    next_decryption_key = 1
     message = encrypt_message(initial_message, encryption_key)
+    encryption_key = encryption_keys[next_encryption_key]
+    next_encryption_key += 1
+
     message = add_parity_bits(message)
 
-    # Send the message as bytes
+    # Pack the message into bytes using format: {CID, ACK, EOM, Data Remaining, Content Length, Content}
     ack = True
     eom = False
     data_remaining = 0
-    content_length = len(message)
     null_bytes_needed = 128 - len(message)
     padded_message = message.encode("utf-8") + null_bytes_needed * b'\x00'
     Data = struct.pack(UDP_DATA_FORMAT, cid.encode("utf-8"), ack, eom, data_remaining, content_length, padded_message)
+
+    # Send the message as bytes
     udp_socket.sendall(Data)
 
     print("Sent to " + address + ":" + str(port) + ": " + initial_message)
@@ -100,15 +106,19 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
         received_raw = content.decode("utf-8").rstrip()
 
         if eom:
-            print("Received: " + received_raw)
+            print("EOM received: " + received_raw)
             break
 
         received_encrypted = check_parity_bits(received_raw)
 
-        if (decryption_key != None and received_encrypted != "INVALID PARITY"):
+        if (received_encrypted == "INVALID PARITY"):
+            received_message = received_encrypted
+        elif (decryption_key != None):
             received_message = decrypt_message(received_encrypted, decryption_key)
-            decryption_key = None if next_decryption_key >= len(decryption_keys) else decryption_keys[next_decryption_key]
-            next_decryption_key += 1
+
+        # Select the next decryption key for the next message
+        decryption_key = None if next_decryption_key >= len(decryption_keys) else decryption_keys[next_decryption_key]
+        next_decryption_key += 1
 
         print("Received: " + received_message)
 
@@ -121,9 +131,9 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
         else:
             message = "Send again"
             ack = False
-        content_length = len(message)
 
         plain_message = message
+        content_length = len(message)
 
         if (encryption_key != None):
             message = encrypt_message(message, encryption_key)
