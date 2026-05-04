@@ -99,7 +99,7 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
     # Send the message as bytes
     udp_socket.sendall(Data)
 
-    print("Sent to " + address + ":" + str(port) + ": " + initial_message)
+    print("Sent to " + address + ":" + str(port) + ": " + initial_message.rstrip())
 
     while True:
         eom = False
@@ -108,6 +108,8 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
         message_pieces = []
         total_parts = 0
         invalid_parity = False
+
+        print("\nReceiving from " + address + ":" + str(port))
         while data_remaining > 0:
             # Receive data from socket
             received_bytes = udp_socket.recv(UDP_BUFFER_SIZE)
@@ -118,10 +120,6 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
             if eom:
                 break
 
-            if total_parts == 0:
-                total_parts = 1 + ceil(data_remaining / 64)
-            current_part = len(message_pieces) + 1
-
             received_encrypted = check_parity_bits(received_raw)
             invalid_parity = (received_encrypted == "INVALID PARITY") or invalid_parity
 
@@ -129,13 +127,17 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
                 received_message_piece = received_encrypted
             else:
                 received_message_piece = decrypt_message(received_encrypted, decryption_key)
+
+            message_pieces.append(received_message_piece)
             
             # Select the next decryption key for the next message
             decryption_key = None if next_decryption_key >= len(decryption_keys) else decryption_keys[next_decryption_key]
             next_decryption_key += 1
 
+            if total_parts == 0:
+                total_parts = 1 + ceil(data_remaining / 64)
+            current_part = len(message_pieces)
             print("Received part " + str(current_part) + "/" + str(total_parts) + ": " + received_message_piece)
-            message_pieces.append(received_message_piece)
 
         if eom:
             print("EOM received: " + received_raw)
@@ -149,10 +151,11 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
             word_list.reverse()
             message = ' '.join(word_list)
 
-        plain_message = message if ack else "Send again"
         message_pieces = get_message_pieces(message) if ack else ["Send again"]
+        total_parts = len(message_pieces)
         data_remaining = total_size(message_pieces)
         
+        print("\nSending to " + address + ":" + str(port))
         for piece in message_pieces:
             content_length = len(piece)
 
@@ -174,9 +177,7 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
             Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, padded_message)
             udp_socket.sendall(Data)
 
-            print("Sent message piece: " + piece)
-
-        print("Sent to " + address + ":" + str(port) + ": " + plain_message + "\n")
+            print("Sent part " + str(total_parts - ceil(data_remaining / 64)) + "/" + str(total_parts) + ": " + piece)  
 
     udp_socket.close()
 
