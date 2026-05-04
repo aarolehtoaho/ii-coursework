@@ -7,6 +7,8 @@ import struct
 import sys
 import socket
 
+from math import ceil
+
 '''
 Execute the program with the command: 
 python3 CourseWorkTemplate.py <ip> <port> <message> 
@@ -16,6 +18,7 @@ UDP messaging is initiated with "hello" message. Server sends messages with rand
 
 Used extra features:
  - Encryption
+ - Multipart messages
  - Parity checking
 ''' 
 
@@ -32,7 +35,7 @@ def send_and_receive_tcp(address, port, message):
     tcp_socket.connect((address, port))
 
     # Send the message as bytes
-    extra_features = " ENC PAR"
+    extra_features = " ENC MUL PAR"
     message += extra_features + "\r\n"
 
     encryption_keys = generate_encryption_keys()
@@ -99,57 +102,79 @@ def send_and_receive_udp(address, port, cid, encryption_keys, decryption_keys):
     print("Sent to " + address + ":" + str(port) + ": " + initial_message)
 
     while True:
-        # Receive data from socket
-        received_bytes = udp_socket.recv(UDP_BUFFER_SIZE)
+        eom = False
+        received_raw = ""
+        data_remaining = 1
+        message_pieces = []
+        total_parts = 0
+        invalid_parity = False
+        while data_remaining > 0:
+            # Receive data from socket
+            received_bytes = udp_socket.recv(UDP_BUFFER_SIZE)
 
-        cid, ack, eom, data_remaining, content_length, content = struct.unpack(UDP_DATA_FORMAT, received_bytes)
-        received_raw = content.decode("utf-8").rstrip()
+            cid, ack, eom, data_remaining, content_length, content = struct.unpack(UDP_DATA_FORMAT, received_bytes)
+            received_raw = content.decode("utf-8").rstrip()
+            
+            if eom:
+                break
+
+            if total_parts == 0:
+                total_parts = 1 + ceil(data_remaining / 64)
+            current_part = len(message_pieces) + 1
+
+            received_encrypted = check_parity_bits(received_raw)
+            invalid_parity = (received_encrypted == "INVALID PARITY") or invalid_parity
+
+            if (received_encrypted == "INVALID PARITY" or decryption_key == None):
+                received_message_piece = received_encrypted
+            else:
+                received_message_piece = decrypt_message(received_encrypted, decryption_key)
+            
+            # Select the next decryption key for the next message
+            decryption_key = None if next_decryption_key >= len(decryption_keys) else decryption_keys[next_decryption_key]
+            next_decryption_key += 1
+
+            print("Received part " + str(current_part) + "/" + str(total_parts) + ": " + received_message_piece)
+            message_pieces.append(received_message_piece)
 
         if eom:
             print("EOM received: " + received_raw)
             break
 
-        received_encrypted = check_parity_bits(received_raw)
-
-        if (received_encrypted == "INVALID PARITY"):
-            received_message = received_encrypted
-        elif (decryption_key != None):
-            received_message = decrypt_message(received_encrypted, decryption_key)
-
-        # Select the next decryption key for the next message
-        decryption_key = None if next_decryption_key >= len(decryption_keys) else decryption_keys[next_decryption_key]
-        next_decryption_key += 1
-
-        print("Received: " + received_message)
-
-        ack = True
-        if received_message != "INVALID PARITY":
+        ack = not invalid_parity
+        if ack:
             # Reverse words of the message
+            received_message = combine_pieces(message_pieces)
             word_list = received_message.split()
             word_list.reverse()
             message = ' '.join(word_list)
-        else:
-            message = "Send again"
-            ack = False
 
-        plain_message = message
-        content_length = len(message)
+        plain_message = message if ack else "Send again"
+        message_pieces = get_message_pieces(message) if ack else ["Send again"]
+        data_remaining = total_size(message_pieces)
+        
+        for piece in message_pieces:
+            content_length = len(piece)
 
-        if (encryption_key != None):
-            message = encrypt_message(message, encryption_key)
-            encryption_key = None if next_encryption_key >= len(encryption_keys) else encryption_keys[next_encryption_key]
-            next_encryption_key += 1
+            if (encryption_key != None):
+                message = encrypt_message(piece, encryption_key)
+                encryption_key = None if next_encryption_key >= len(encryption_keys) else encryption_keys[next_encryption_key]
+                next_encryption_key += 1
+            else:
+                message = piece
 
-        if ack:
-            message = add_parity_bits(message)
+            if ack:
+                message = add_parity_bits(message)
 
-        # Send the message
-        eom = False
-        data_remaining = 0
-        null_bytes_needed = 128 - len(message)
-        padded_message = message.encode("utf-8") + null_bytes_needed * b'\x00'
-        Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, padded_message)
-        udp_socket.sendall(Data)
+            # Send the message
+            eom = False
+            data_remaining -= len(piece)
+            null_bytes_needed = 128 - len(message)
+            padded_message = message.encode("utf-8") + null_bytes_needed * b'\x00'
+            Data = struct.pack(UDP_DATA_FORMAT, cid, ack, eom, data_remaining, content_length, padded_message)
+            udp_socket.sendall(Data)
+
+            print("Sent message piece: " + piece)
 
         print("Sent to " + address + ":" + str(port) + ": " + plain_message + "\n")
 
@@ -219,6 +244,20 @@ def decrypt_message(message, decryption_key):
 def encrypt_message(message, encryption_key):
     # Encryption and decryption are the same
     return decrypt_message(message, encryption_key)
+
+def get_message_pieces(message, size = 64):
+    pieces = []
+    for i in range(0, len(message), size):
+        pieces.append(message[i:i+size])
+    return pieces
+
+def combine_pieces(pieces):
+    return ''.join(pieces)
+
+def total_size(pieces):
+    piece_size = 64
+    last_piece_size = len(pieces[-1])
+    return (len(pieces) - 1) * piece_size + last_piece_size
 
 def main():
     USAGE = 'usage: %s <server address> <server port> <message>' % sys.argv[0]
